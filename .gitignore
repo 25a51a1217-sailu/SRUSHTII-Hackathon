@@ -1,0 +1,20 @@
+# Environment & local secrets
+.env
+*.env
+.env.*
+
+# Never commit Firebase Admin SDK keys or local emulator/CLI cache
+serviceAccountKey.json
+*firebase-adminsdk*.json
+.firebase/
+firebase-debug.log
+firestore-debug.log
+
+# Dependencies
+node_modules/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
