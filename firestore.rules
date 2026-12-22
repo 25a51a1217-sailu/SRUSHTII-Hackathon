@@ -1,0 +1,110 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function hasUserProfile() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function getUserRole() {
+      return hasUserProfile()
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+        : null;
+    }
+
+    function isRole(role) {
+      return isSignedIn() && getUserRole() == role;
+    }
+
+    function isFarmer() { return isRole('farmer'); }
+    function isConsumer() { return isRole('consumer'); }
+    function isDriver() { return isRole('driver'); }
+    function isMandiAdmin() { return isRole('mandi_admin'); }
+    function isOwner(uid) { return isSignedIn() && request.auth.uid == uid; }
+
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow create: if (isOwner(userId) && request.resource.data.role in ['farmer', 'consumer', 'driver', 'mandi_admin'])
+                    || (isMandiAdmin() && request.resource.data.isSeed == true);
+      allow update: if (isOwner(userId) && request.resource.data.role == resource.data.role)
+                    || (isMandiAdmin() && resource.data.isSeed == true);
+      allow delete: if isOwner(userId) || (isMandiAdmin() && resource.data.isSeed == true);
+    }
+
+    match /listings/{listingId} {
+      allow read: if true;
+      allow create: if (isFarmer() && request.resource.data.farmerId == request.auth.uid)
+                    || isMandiAdmin();
+      allow update: if (isFarmer() && resource.data.farmerId == request.auth.uid)
+                    || isMandiAdmin()
+                    || (isConsumer()
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['availableKg', 'status', 'updatedAt'])
+                        && request.resource.data.availableKg >= 0);
+      allow delete: if (isFarmer() && resource.data.farmerId == request.auth.uid)
+                    || isMandiAdmin();
+    }
+
+    match /orders/{orderId} {
+      allow read: if isSignedIn() && (
+        resource.data.farmerId == request.auth.uid ||
+        resource.data.consumerId == request.auth.uid ||
+        isDriver() ||
+        isMandiAdmin()
+      );
+      allow create: if (isConsumer() && request.resource.data.consumerId == request.auth.uid)
+                    || isMandiAdmin();
+      allow update: if isSignedIn() && (
+        resource.data.farmerId == request.auth.uid ||
+        (resource.data.consumerId == request.auth.uid && resource.data.status == 'Pending') ||
+        (isDriver() && resource.data.stage == 2) ||
+        isMandiAdmin()
+      );
+      allow delete: if isMandiAdmin();
+    }
+
+    match /transport_batches/{batchId} {
+      allow read: if isSignedIn();
+      allow create: if isConsumer() || isDriver() || isMandiAdmin();
+      allow update: if isDriver()
+                    || isMandiAdmin()
+                    || (isConsumer()
+                        && request.resource.data.diff(resource.data).affectedKeys()
+                           .hasOnly(['totalPooledKg', 'orderIds', 'perKgCost', 'status', 'updatedAt', 'stops', 'driverId', 'driverName', 'driverPhone', 'maxCapacityKg']));
+      allow delete: if isMandiAdmin();
+    }
+
+    match /mandis/{mandiId} {
+      allow read: if true;
+      allow create, update, delete: if isMandiAdmin();
+    }
+
+    // Admin-fixed crop prices (remaining crops entered freely by farmers)
+    match /fixed_crop_prices/{cropKey} {
+      allow read: if true;
+      allow create, update, delete: if isMandiAdmin();
+    }
+
+    match /mandi_bookings/{bookingId} {
+      allow read: if isSignedIn() && (
+        resource.data.farmerId == request.auth.uid || isMandiAdmin()
+      );
+      allow create: if (isFarmer() && request.resource.data.farmerId == request.auth.uid)
+                    || isMandiAdmin();
+      allow update: if isMandiAdmin()
+                    || (isFarmer() && resource.data.farmerId == request.auth.uid && request.resource.data.status == 'Cancelled');
+      allow delete: if isMandiAdmin();
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if isSignedIn() && (resource.data.userId == request.auth.uid || isMandiAdmin());
+      allow create: if isSignedIn();
+      allow update: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow delete: if isMandiAdmin();
+    }
+  }
+}
